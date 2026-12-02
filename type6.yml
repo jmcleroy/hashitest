@@ -23,7 +23,7 @@
   
     - name: Rotate master key (old -> new) #This rotates the type 6 master key on the device from the old key to the new key
       ansible.netcommon.cli_command:
-        command: key config-key password-encrypt Cisco1234!
+        command: "configure terminal\nkey config-key password-encrypt Cisco1234!"
         #check_all: true
         prompt:
           - "Old key\\s*:"
