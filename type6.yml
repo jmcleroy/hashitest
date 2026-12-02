@@ -29,3 +29,7 @@
           - "Old key\\s*:"
         answer:
           - Cisco12345!
+
+    - name: Exit configuration mode
+      ansible.netcommon.cli_command:
+        command: end
