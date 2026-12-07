@@ -1,0 +1,60 @@
+---
+- name: Rotate IOS and IOSXE SNMP community via HashiCorp Vault
+  hosts: all
+  gather_facts: false
+  connection: ansible.netcommon.network_cli
+  vars:
+    vault_url: "{{ lookup('env', 'VAULT_ADDR') }}"
+    vault_role_id: "{{ lookup('env', 'VAULT_APPROLE_ROLE_ID') }}"
+    vault_secret_id: "{{ lookup('env', 'VAULT_APPROLE_SECRET_ID') }}"
+    vault_path: "aap/hashi/ciscoiosxe"
+    snmp_acl_view: "RO SystemOwner"
+    vault_auth: &vault_auth
+      url: "{{ vault_url }}"
+      auth_method: approle
+      role_id: "{{ vault_role_id }}"
+      secret_id: "{{ vault_secret_id }}"
+      engine_mount_point: "kv"
+      namespace: "AAP"
+     
+  tasks:
+   - name: Pull current SNMP community from Vault KV v2 (AppRole)
+     hashicorp.vault.kv2_secret_info:
+       <<: *vault_auth
+       path: "{{ vault_path }}"
+       url: "{{ vault_url }}"
+     register: vault_current
+     delegate_to: localhost
+     #no_log: true
+
+   - name: Generate new random SNMP community
+     ansible.builtin.set_fact:
+       new_community: "{{ lookup('ansible.builtin.password', '/dev/null length=24 chars=ascii_letters,digits') }}"
+     #no_log: true
+ 
+    - name: Merge and update new SNMP Community String in Vault KV v2 (AppRole) 
+        path: "{{ vault_path }}"
+        url: "{{ vault_url }}"
+        data: "{{ vault_current.secret.data.data | combine({'community': new_community}) }}"
+      delegate_to: localhost
+      #no_log: true
+
+   - name: Pull newly updated SNMP community from Vault KV v2 (AppRole) to ensure Version Control of Hashi has ownership
+     hashicorp.vault.kv2_secret_info:
+       <<: *vault_auth
+       path: "{{ vault_path }}"
+       url: "{{ vault_url }}"
+     register: vault_new
+     delegate_to: localhost
+     #no_log: true
+
+    - name: Set new SNMP Community pulled from Vault KV v2 (AppRole) 
+      ansible.builtin.set_fact:
+        new_type6_key: "{{ vault_new.secret.data.data.community }}"   
+      delegate_to: localhost
+      #no_log: true
+
+  - name: Add SNMP community string using iosxr_config
+    cisco.ios.ios_config:
+      lines:
+        - snmp-server community "{{ new_community }}" RO
