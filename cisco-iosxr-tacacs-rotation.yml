@@ -1,0 +1,24 @@
+---
+- name: Rotate IOS/IOSXE SNMP community via HashiCorp Vault
+  hosts: all
+  gather_facts: false
+  connection: ansible.netcommon.network_cli
+  vars:
+    vault_url: "{{ lookup('env', 'VAULT_ADDR') }}"
+    vault_role_id: "{{ lookup('env', 'VAULT_APPROLE_ROLE_ID') }}"
+    vault_secret_id: "{{ lookup('env', 'VAULT_APPROLE_SECRET_ID') }}"
+    vault_path: "aap/hashi/cisco-ios-xr"
+    snmp_acl_view: "RO SystemOwner"
+    vault_auth: &vault_auth
+      url: "{{ vault_url }}"
+      auth_method: approle
+      role_id: "{{ vault_role_id }}"
+      secret_id: "{{ vault_secret_id }}"
+      engine_mount_point: "kv"
+      namespace: "AAP"
+     
+  tasks:
+  - name: Add SNMP community string using ios_config
+    cisco.iosxr.iosxr_config:
+      lines:
+        - tacacs-server host 10.255.255.1 port 49 key 7 "{{ new_tacacskey }}" timeout 1
