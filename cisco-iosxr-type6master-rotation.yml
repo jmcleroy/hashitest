@@ -1,0 +1,81 @@
+---
+- name: Change type 6 master key for IOSXR devices
+  hosts: all
+  gather_facts: false
+  connection: ansible.netcommon.network_cli
+  vars:
+    vault_url: "{{ lookup('env', 'VAULT_ADDR') }}"
+    vault_role_id: "{{ lookup('env', 'VAULT_APPROLE_ROLE_ID') }}"
+    vault_secret_id: "{{ lookup('env', 'VAULT_APPROLE_SECRET_ID') }}"
+    vault_path: "aap/hashi/cisco-ios-xe"
+    vault_auth: &vault_auth
+      url: "{{ vault_url }}"
+      auth_method: approle
+      role_id: "{{ vault_role_id }}"
+      secret_id: "{{ vault_secret_id }}"
+      engine_mount_point: "kv"
+      namespace: "AAP"
+
+  tasks:
+    - name: Pull old type 6 master key from Vault KV v2 (AppRole) #This pulls the current type 6 master key from Vault to be used for rotation
+      hashicorp.vault.kv2_secret_info:
+        <<: *vault_auth
+        path: "{{ vault_path }}"
+        url: "{{ vault_url }}"
+      register: vault_current
+      delegate_to: localhost
+      #no_log: true
+      
+    - name: Set current type 6 master key from Vault KV v2 (AppRole) #This sets the current type 6 master key as a variable to be used for rotation
+      ansible.builtin.set_fact:
+        type6_old_key: "{{ vault_current.secret.data.data.type6_key }}"
+      delegate_to: localhost
+      #no_log: true
+
+    - name: Generate new random local type6 master key #This generates a new random type 6 master key to be used for rotation
+      ansible.builtin.set_fact:
+        type6_new_key: "{{ lookup('ansible.builtin.password', '/dev/null length=16 chars=ascii_letters,digits,punctuation') }}"
+      delegate_to: localhost
+      #no_log: true
+
+    - name: Merge and update type6 master key #This merges the new type 6 master key with the existing data in Vault and updates the Vault KV v2 with the new key
+      hashicorp.vault.kv2_secret:
+        <<: *vault_auth
+        path: "{{ vault_path }}"
+        url: "{{ vault_url }}"
+        data: "{{ vault_new.secret.data.data | combine({'type6_key': type6_new_key}) }}"
+      delegate_to: localhost
+      #no_log: true
+     
+    - name: Pull newly generated type 6 master key from Vault KV v2 (AppRole) #This pulls the newly generated type 6 master key from Vault to be used for rotation
+      hashicorp.vault.kv2_secret_info:
+        <<: *vault_auth
+        path: "{{ vault_path }}"
+        url: "{{ vault_url }}"
+      register: vault_new
+      delegate_to: localhost
+      #no_log: true
+      
+    - name: Set new type 6 master key pulled from Vault KV v2 (AppRole) #This sets the newly generated type 6 master key as a variable to be used for rotation
+      ansible.builtin.set_fact:
+        new_type6_key: "{{ vault_new.secret.data.data.type6_key }}"   
+      delegate_to: localhost
+      #no_log: true
+
+    - name: Rotate master key (old -> new) #This rotates the type 6 master key on the device from the old key to the new key
+      ansible.netcommon.cli_command:
+        command: "key config-key password-encrypt"
+        check_all: true
+        prompt:
+          - "Enter old key :"
+          - "Enter new key :"
+          - "Enter confirm key :"
+        answer:
+          - "{{ type6_old_key }}"
+          - "{{ type6_new_key }}"
+          - "{{ type6_new_key }}"
+
+    - name: Ensures type 6 encryption is enabled on the device after rotation
+      cisco.iosxr.iosxr_config:
+        lines:
+          - password6 encryption aes
