@@ -18,7 +18,7 @@
       namespace: "AAP"
      
   tasks:
-   - name: 1 | Pull current SNMP community from Vault KV v2 (AppRole)
+   - name: Pull current SNMP community from Vault KV v2 (AppRole)
      hashicorp.vault.kv2_secret_info:
        <<: *vault_auth
        path: "{{ vault_path }}"
@@ -27,23 +27,34 @@
      delegate_to: localhost
      #no_log: true
 
-   - name: 2 | Generate new random SNMP community
+   - name: Generate new random SNMP community
      ansible.builtin.set_fact:
-       username: "{{ vault_current.secret.username }}"
        new_community: "{{ lookup('ansible.builtin.password', '/dev/null length=24 chars=ascii_letters,digits') }}"
      #no_log: true
  
-   - name: 2 | Write new community to Vault KV v2 (new version, check-and-set)
-     hashicorp.vault.kv2_secret:
+    - name: Merge and update new SNMP Community String in Vault KV v2 (AppRole) 
+        path: "{{ vault_path }}"
+        url: "{{ vault_url }}"
+        data: "{{ vault_current.secret.data.data | combine({'community': new_community}) }}"
+      delegate_to: localhost
+      #no_log: true
+
+   - name: Pull newly updated SNMP community from Vault KV v2 (AppRole) to ensure Version Control of Hashi has ownership
+     hashicorp.vault.kv2_secret_info:
        <<: *vault_auth
-       path: "{{ vault_mount }}/data/{{ vault_path }}"
-       data:
-         options:
-          cas: "{{ vault_current.metadata.version | int }}"
-       data:
-         username: "{{ new_community }}"
-         rotated_by: ansible
-         rotated_at: "{{ now(utc=true).isoformat() }}"
-     register: vault_write
+       path: "{{ vault_path }}"
+       url: "{{ vault_url }}"
+     register: vault_new
      delegate_to: localhost
      #no_log: true
+
+    - name: Set new SNMP Community pulled from Vault KV v2 (AppRole) 
+      ansible.builtin.set_fact:
+        new_type6_key: "{{ vault_new.secret.data.data.community }}"   
+      delegate_to: localhost
+      #no_log: true
+
+  - name: Add SNMP community string using iosxr_config
+    cisco.iosxr.iosxr_config:
+      lines:
+        - snmp-server community "{{ new_community }}" RO
